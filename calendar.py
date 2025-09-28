@@ -98,7 +98,7 @@ class GWACalendarEntity(CoordinatorEntity, CalendarEntity):
         
         return CalendarEvent(
             start=next_date,
-            end=next_date + timedelta(days=1),  # All-day event
+            end=next_date + timedelta(days=1),
             summary=bin_name,
             description=f"Collection day for {bin_name}",
         )
@@ -125,7 +125,7 @@ class GWACalendarEntity(CoordinatorEntity, CalendarEntity):
                     events.append(
                         CalendarEvent(
                             start=event_date,
-                            end=event_date + timedelta(days=1),  # All-day event
+                            end=event_date + timedelta(days=1),
                             summary=bin_name,
                             description=f"Collection day for {bin_name}",
                         )
