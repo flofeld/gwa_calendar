@@ -7,6 +7,6 @@
   "documentation": "https://www.home-assistant.io/integrations/gwa_calendar",
   "iot_class": "cloud_polling",
   "quality_scale": "bronze",
-  "requirements": ["aiohttp==3.12.15"],
+  "requirements": [],
   "version": "1.0.0"
 }
