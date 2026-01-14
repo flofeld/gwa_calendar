@@ -3,7 +3,6 @@
 DOMAIN = "gwa_calendar"
 
 API_BASE_URL = "https://abfallapp.regioit.de/abfall-app-unna/rest"
-CURRENT_YEAR = "2025"
 
 # Update interval - once per day with randomization
 UPDATE_INTERVAL_HOURS = 24
