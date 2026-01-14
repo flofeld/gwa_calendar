@@ -19,7 +19,6 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from .const import (
     DOMAIN,
     API_BASE_URL,
-    CURRENT_YEAR,
     UPDATE_INTERVAL_HOURS,
     UPDATE_INTERVAL_RANDOMIZATION_HOURS,
     CONF_CITY_ID,
@@ -170,7 +169,7 @@ class GWADataUpdateCoordinator(DataUpdateCoordinator):
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.get(
-                    f"{API_BASE_URL}/orte/{self.city_id}/strassen?jahr={CURRENT_YEAR}"
+                    f"{API_BASE_URL}/orte/{self.city_id}/strassen?jahr={datetime.now().year}"
                 ) as resp:
                     resp.raise_for_status()
                     streets_data = await resp.json()
