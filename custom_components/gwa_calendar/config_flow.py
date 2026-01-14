@@ -1,6 +1,7 @@
 import logging
 
 import aiohttp
+from datetime import datetime
 import voluptuous as vol
 
 from homeassistant import config_entries
@@ -11,7 +12,6 @@ from .const import DOMAIN
 _LOGGER = logging.getLogger(__name__)
 
 API_BASE_URL = "https://abfallapp.regioit.de/abfall-app-unna/rest"
-current_year = "2025"
 
 
 class GWAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -70,7 +70,7 @@ class GWAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             async with (
                 aiohttp.ClientSession() as session,
                 session.get(
-                    f"{API_BASE_URL}/orte/{city_id}/strassen?jahr={current_year}"
+                    f"{API_BASE_URL}/orte/{city_id}/strassen?jahr={datetime.now().year}"
                 ) as resp,
             ):
                 resp.raise_for_status()
