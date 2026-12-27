@@ -8,7 +8,6 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import aiohttp
-import async_timeout
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -99,7 +98,7 @@ class GWADataUpdateCoordinator(DataUpdateCoordinator):
     async def _async_update_data(self) -> dict[str, Any]:
         """Fetch data from API."""
         try:
-            async with async_timeout.timeout(30):
+            async with asyncio.timeout(30):
                 return await self._fetch_calendar_data()
         except Exception as err:
             # If API fails, use stored data if available
