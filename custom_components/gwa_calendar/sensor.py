@@ -5,56 +5,51 @@ from datetime import date, datetime
 from typing import Any
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_time_change
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from homeassistant.util import dt as dt_util
 
-from .const import COLLECTION_CUTOFF, DOMAIN
+from .const import COLLECTION_CUTOFF
+from .coordinator import GWAConfigEntry, GWAData, GWADataUpdateCoordinator
+from .entity import GWAEntity
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: GWAConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up GWA next collection sensors."""
-    coordinator = hass.data[DOMAIN][config_entry.entry_id]
+    coordinator = config_entry.runtime_data
     async_add_entities(
         [
-            GWANextBinSensor(coordinator, config_entry),
-            GWANextCollectionDateSensor(coordinator, config_entry),
+            GWANextBinSensor(coordinator),
+            GWANextCollectionDateSensor(coordinator),
         ]
     )
 
 
 def next_collection(
-    data: dict[str, Any] | None, now: datetime
+    data: GWAData | None, now: datetime
 ) -> tuple[date, list[str]] | None:
     """Return the next collection date and the bins collected on it.
 
     A collection day counts as upcoming until COLLECTION_CUTOFF (local time)
     on that day, as the bins have been emptied by then.
     """
+    if data is None:
+        return None
     today = now.date()
     cutoff_passed = now.time() >= COLLECTION_CUTOFF
     bins_by_date: dict[date, set[str]] = {}
 
-    for calendar_info in (data or {}).values():
-        for date_str in calendar_info["dates"]:
-            try:
-                collection_date = date.fromisoformat(date_str)
-            except ValueError:
-                continue
+    for schedule in data.bins.values():
+        for collection_date in schedule.dates:
             if collection_date > today or (
                 collection_date == today and not cutoff_passed
             ):
-                bins_by_date.setdefault(collection_date, set()).add(
-                    calendar_info["bin_name"]
-                )
+                bins_by_date.setdefault(collection_date, set()).add(schedule.name)
 
     if not bins_by_date:
         return None
@@ -62,29 +57,31 @@ def next_collection(
     return next_date, sorted(bins_by_date[next_date])
 
 
-class GWANextCollectionSensorBase(CoordinatorEntity, SensorEntity):
+class GWANextCollectionSensorBase(GWAEntity, SensorEntity):
     """Base class for the next collection sensors."""
 
     _key: str
-    _label: str
 
-    def __init__(self, coordinator, config_entry: ConfigEntry) -> None:
+    def __init__(self, coordinator: GWADataUpdateCoordinator) -> None:
         """Initialize the sensor."""
         super().__init__(coordinator)
-        street_name = coordinator.street_name or "GWA"
-        self._attr_name = f"{street_name} {self._label}"
-        self._attr_unique_id = f"{config_entry.entry_id}_{self._key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, config_entry.entry_id)},
-        )
+        self._attr_translation_key = self._key
+        self._attr_unique_id = f"{coordinator.config_entry.entry_id}_{self._key}"
 
     async def async_added_to_hass(self) -> None:
         """Refresh at midnight (days_until) and at the collection cutoff."""
         await super().async_added_to_hass()
-        for hour, minute in ((0, 0), (COLLECTION_CUTOFF.hour, COLLECTION_CUTOFF.minute)):
+        for hour, minute in (
+            (0, 0),
+            (COLLECTION_CUTOFF.hour, COLLECTION_CUTOFF.minute),
+        ):
             self.async_on_remove(
                 async_track_time_change(
-                    self.hass, self._handle_time_change, hour=hour, minute=minute, second=0
+                    self.hass,
+                    self._handle_time_change,
+                    hour=hour,
+                    minute=minute,
+                    second=0,
                 )
             )
 
@@ -113,7 +110,6 @@ class GWANextBinSensor(GWANextCollectionSensorBase):
     """Sensor showing which bin(s) are collected next."""
 
     _key = "next_bin"
-    _label = "Next bin"
     _attr_icon = "mdi:trash-can"
 
     @property
@@ -128,7 +124,6 @@ class GWANextCollectionDateSensor(GWANextCollectionSensorBase):
     """Sensor showing the date of the next collection."""
 
     _key = "next_collection"
-    _label = "Next collection"
     _attr_device_class = SensorDeviceClass.DATE
 
     @property

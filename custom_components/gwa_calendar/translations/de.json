@@ -1,0 +1,47 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Stadt auswählen",
+        "data": { "city_id": "Stadt" }
+      },
+      "street": {
+        "title": "Straße auswählen",
+        "data": { "street_id": "Straße" }
+      },
+      "bins": {
+        "title": "Tonnen auswählen",
+        "description": "Für jede ausgewählte Tonne wird ein Kalender angelegt.",
+        "data": { "selected_bins": "Tonnen" }
+      }
+    },
+    "error": {
+      "no_bins": "Bitte mindestens eine Tonne auswählen."
+    },
+    "abort": {
+      "cannot_connect": "Verbindung zur GWA-API fehlgeschlagen. Bitte später erneut versuchen.",
+      "already_configured": "Diese Straße ist bereits eingerichtet."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Tonnen",
+        "description": "Für jede ausgewählte Tonne wird ein Kalender angelegt.",
+        "data": { "selected_bins": "Tonnen" }
+      }
+    },
+    "error": {
+      "no_bins": "Bitte mindestens eine Tonne auswählen."
+    },
+    "abort": {
+      "cannot_connect": "Verbindung zur GWA-API fehlgeschlagen. Bitte später erneut versuchen."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_bin": { "name": "Nächste Tonne" },
+      "next_collection": { "name": "Nächste Abholung" }
+    }
+  }
+}

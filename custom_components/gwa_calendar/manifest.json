@@ -4,9 +4,10 @@
   "codeowners": ["@flofeld"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://www.home-assistant.io/integrations/gwa_calendar",
+  "documentation": "https://github.com/flofeld/gwa_calendar",
+  "integration_type": "service",
   "iot_class": "cloud_polling",
-  "quality_scale": "bronze",
+  "issue_tracker": "https://github.com/flofeld/gwa_calendar/issues",
   "requirements": [],
-  "version": "1.1.0"
+  "version": "1.2.0"
 }

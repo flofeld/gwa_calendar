@@ -1,166 +1,112 @@
 """Calendar platform for GWA Calendar integration."""
 from __future__ import annotations
 
-import logging
-from datetime import datetime, date, timedelta
-from typing import Any
+from datetime import date, datetime, timedelta
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .coordinator import BinSchedule, GWAConfigEntry, GWADataUpdateCoordinator
+from .entity import GWAEntity
 
-_LOGGER = logging.getLogger(__name__)
+
+def calendar_unique_id(entry_id: str, bin_id: int) -> str:
+    """Return the unique id of the calendar of one bin type."""
+    return f"{entry_id}_bin_{bin_id}"
 
 
 async def async_setup_entry(
     hass: HomeAssistant,
-    config_entry: ConfigEntry,
+    config_entry: GWAConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up GWA Calendar entities."""
-    coordinator = hass.data[DOMAIN][config_entry.entry_id]
-    
-    entities = []
-    
-    # Wait for initial data
-    if coordinator.data:
-        for calendar_key, calendar_info in coordinator.data.items():
-            entities.append(
-                GWACalendarEntity(
-                    coordinator,
-                    config_entry,
-                    calendar_key,
-                    calendar_info,
-                )
-            )
-    
-    if entities:
-        async_add_entities(entities)
+    """Set up one calendar per selected bin type."""
+    coordinator = config_entry.runtime_data
+
+    # Remove calendars of bin types that were deselected in the options
+    wanted = {
+        calendar_unique_id(config_entry.entry_id, bin_id)
+        for bin_id in coordinator.selected_bins
+    }
+    prefix = calendar_unique_id(config_entry.entry_id, 0)[:-1]
+    ent_reg = er.async_get(hass)
+    for reg_entry in er.async_entries_for_config_entry(ent_reg, config_entry.entry_id):
+        if (
+            reg_entry.domain == "calendar"
+            and reg_entry.unique_id.startswith(prefix)
+            and reg_entry.unique_id not in wanted
+        ):
+            ent_reg.async_remove(reg_entry.entity_id)
+
+    async_add_entities(
+        GWACalendarEntity(coordinator, bin_id) for bin_id in coordinator.selected_bins
+    )
 
 
-class GWACalendarEntity(CoordinatorEntity, CalendarEntity):
-    """Representation of a GWA Calendar entity."""
-    
-    def __init__(
-        self,
-        coordinator,
-        config_entry: ConfigEntry,
-        calendar_key: str,
-        calendar_info: dict[str, Any],
-    ) -> None:
+def _event(schedule: BinSchedule, collection_date: date) -> CalendarEvent:
+    return CalendarEvent(
+        start=collection_date,
+        end=collection_date + timedelta(days=1),
+        summary=schedule.name,
+        description=f"Collection day for {schedule.name}",
+        uid=f"{DOMAIN}_{schedule.bin_id}_{collection_date.isoformat()}",
+    )
+
+
+class GWACalendarEntity(GWAEntity, CalendarEntity):
+    """Calendar with the collection days of one bin type."""
+
+    def __init__(self, coordinator: GWADataUpdateCoordinator, bin_id: int) -> None:
         """Initialize the calendar entity."""
         super().__init__(coordinator)
-        
-        self._config_entry = config_entry
-        self._calendar_key = calendar_key
-        self._calendar_info = calendar_info
-        
-        self._attr_name = calendar_info["name"]
-        self._attr_unique_id = f"{config_entry.entry_id}_{calendar_key}"
-        
-        # Set up device info
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, config_entry.entry_id)},
-            name="GWA Calendar",
-            manufacturer="GWA",
-            model="Waste Collection Calendar",
+        self._bin_id = bin_id
+        self._attr_unique_id = calendar_unique_id(
+            coordinator.config_entry.entry_id, bin_id
         )
-    
+
+    @property
+    def _schedule(self) -> BinSchedule | None:
+        if self.coordinator.data is None:
+            return None
+        return self.coordinator.data.bins.get(self._bin_id)
+
+    @property
+    def name(self) -> str:
+        """Return the bin type name (the device name is the street)."""
+        schedule = self._schedule
+        return schedule.name if schedule else f"Bin {self._bin_id}"
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return super().available and self._schedule is not None
+
     @property
     def event(self) -> CalendarEvent | None:
-        """Return the next upcoming event."""
-        if not self.coordinator.data or self._calendar_key not in self.coordinator.data:
+        """Return the current or next upcoming collection day."""
+        if (schedule := self._schedule) is None:
             return None
-        
-        today = date.today()
-        upcoming_events = []
-        
-        for date_str in self.coordinator.data[self._calendar_key]["dates"]:
-            try:
-                event_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-                if event_date >= today:
-                    upcoming_events.append(event_date)
-            except ValueError:
-                _LOGGER.warning("Invalid date format: %s", date_str)
-                continue
-        
-        if not upcoming_events:
-            return None
-        
-        # Get the earliest upcoming event
-        next_date = min(upcoming_events)
-        bin_name = self.coordinator.data[self._calendar_key]["bin_name"]  # Use actual bin name from API
-        
-        return CalendarEvent(
-            start=next_date,
-            end=next_date + timedelta(days=1),
-            summary=bin_name,
-            description=f"Collection day for {bin_name}",
-        )
-    
+        today = dt_util.now().date()
+        next_date = next((d for d in schedule.dates if d >= today), None)
+        return _event(schedule, next_date) if next_date else None
+
     async def async_get_events(
         self,
         hass: HomeAssistant,
         start_date: datetime,
         end_date: datetime,
     ) -> list[CalendarEvent]:
-        """Return calendar events within a datetime range."""
-        if not self.coordinator.data or self._calendar_key not in self.coordinator.data:
+        """Return collection days overlapping the requested time range."""
+        if (schedule := self._schedule) is None:
             return []
-        
-        events = []
-        bin_name = self.coordinator.data[self._calendar_key]["bin_name"]  # Use actual bin name from API
-        
-        for date_str in self.coordinator.data[self._calendar_key]["dates"]:
-            try:
-                event_date = datetime.strptime(date_str, "%Y-%m-%d").date()
-                
-                # Check if event is within the requested range
-                if start_date.date() <= event_date <= end_date.date():
-                    events.append(
-                        CalendarEvent(
-                            start=event_date,
-                            end=event_date + timedelta(days=1),
-                            summary=bin_name,
-                            description=f"Collection day for {bin_name}",
-                        )
-                    )
-            except ValueError:
-                _LOGGER.warning("Invalid date format: %s", date_str)
-                continue
-        
-        # Sort events by date
-        events.sort(key=lambda x: x.start)
-        return events
-    
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self.coordinator.data is not None
-            and self._calendar_key in self.coordinator.data
-        )
-    
-    async def async_added_to_hass(self) -> None:
-        """When entity is added to hass."""
-        await super().async_added_to_hass()
-        
-        # Update calendar info when coordinator data changes
-        self.async_on_remove(
-            self.coordinator.async_add_listener(self._update_calendar_info)
-        )
-    
-    def _update_calendar_info(self) -> None:
-        """Update calendar info from coordinator data."""
-        if (
-            self.coordinator.data
-            and self._calendar_key in self.coordinator.data
-        ):
-            self._calendar_info = self.coordinator.data[self._calendar_key]
-            self._attr_name = self._calendar_info["name"]
+        return [
+            _event(schedule, collection_date)
+            for collection_date in schedule.dates
+            if dt_util.start_of_local_day(collection_date) < end_date
+            and dt_util.start_of_local_day(collection_date + timedelta(days=1))
+            > start_date
+        ]

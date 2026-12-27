@@ -1,0 +1,42 @@
+name: Validate
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # Weekly, to notice when a new Home Assistant release breaks the integration
+    - cron: "0 6 * * 1"
+
+jobs:
+  hassfest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: home-assistant/actions/hassfest@master
+
+  hacs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: hacs/action@main
+        with:
+          category: integration
+          ignore: brands
+
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: Install test dependencies
+        run: |
+          pip install -r requirements_test.txt
+          # pip does not apply Home Assistant's dependency pins; install them
+          # for the Home Assistant version the test plugin pulled in
+          HA_VERSION=$(python -c "from homeassistant.const import __version__; print(__version__)")
+          curl -sSfL "https://raw.githubusercontent.com/home-assistant/core/${HA_VERSION}/homeassistant/package_constraints.txt" -o constraints.txt
+          pip install -r requirements_test.txt -c constraints.txt
+      - name: Run tests
+        run: pytest

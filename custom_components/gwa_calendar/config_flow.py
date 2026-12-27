@@ -1,162 +1,187 @@
-import logging
+"""Config flow for the GWA Calendar integration."""
+from __future__ import annotations
 
-import aiohttp
-from datetime import datetime
+import logging
+from typing import Any
+
 import voluptuous as vol
 
-from homeassistant import config_entries
-from homeassistant.helpers.selector import SelectSelector
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import callback
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+)
 
-from .const import DOMAIN
+from .api import GWAApiClient, GWAApiError
+from .const import CONF_CITY_ID, CONF_SELECTED_BINS, CONF_STREET_ID, DOMAIN
+from .coordinator import selected_bins
 
 _LOGGER = logging.getLogger(__name__)
 
-API_BASE_URL = "https://abfallapp.regioit.de/abfall-app-unna/rest"
+
+def _select(options: list[SelectOptionDict], multiple: bool = False) -> SelectSelector:
+    return SelectSelector(
+        SelectSelectorConfig(
+            options=options,
+            multiple=multiple,
+            mode=SelectSelectorMode.LIST if multiple else SelectSelectorMode.DROPDOWN,
+        )
+    )
 
 
-class GWAConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
+def _options(items: list[dict[str, Any]], sort: bool = True) -> list[SelectOptionDict]:
+    if sort:
+        items = sorted(items, key=lambda item: item["name"])
+    return [SelectOptionDict(value=str(item["id"]), label=item["name"]) for item in items]
+
+
+async def _bins_schema(api: GWAApiClient) -> vol.Schema:
+    bin_types = await api.async_get_bin_types()
+    return vol.Schema(
+        {
+            vol.Required(CONF_SELECTED_BINS): _select(
+                _options(bin_types, sort=False), multiple=True
+            )
+        }
+    )
+
+
+class GWAConfigFlow(ConfigFlow, domain=DOMAIN):
     """Handle config flow for GWA Calendar."""
 
-    VERSION = 1
+    VERSION = 2
     MINOR_VERSION = 0
 
     def __init__(self) -> None:
-        """Initialize NextBus config flow."""
-        self.data: dict[str, str] = {}
+        """Initialize the config flow."""
+        self._data: dict[str, Any] = {}
+        self._city_names: dict[str, str] = {}
+        self._street_names: dict[str, str] = {}
 
-    async def async_step_user(self, user_input=None):
-        """Step to select city."""
-        errors = {}
-        cities_list = []
-        try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(f"{API_BASE_URL}/orte") as resp:
-                    resp.raise_for_status()
-                    cities_data = await resp.json()
-                    cities_list = [(city["id"], city["name"]) for city in cities_data]
+    @property
+    def _api(self) -> GWAApiClient:
+        return GWAApiClient(async_get_clientsession(self.hass))
 
-        except Exception as e:
-            _LOGGER.error("Failed to retrieve cities: %s", e)
-            errors["base"] = "cannot_connect"
-            return self.async_show_form(
-                step_id="city", data_schema=vol.Schema({}), errors=errors
-            )
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> GWAOptionsFlow:
+        """Return the options flow."""
+        return GWAOptionsFlow()
 
+    async def async_step_user(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Step to select the city."""
         if user_input is not None:
-            city_id = user_input["city"]
-            self.data["city_id"] = city_id
+            self._data[CONF_CITY_ID] = int(user_input[CONF_CITY_ID])
             return await self.async_step_street()
 
-        city_options = {city[0]: city[1] for city in cities_list}
+        try:
+            cities = await self._api.async_get_cities()
+        except GWAApiError as err:
+            _LOGGER.error("Failed to retrieve cities: %s", err)
+            return self.async_abort(reason="cannot_connect")
+
+        self._city_names = {str(city["id"]): city["name"] for city in cities}
         return self.async_show_form(
             step_id="user",
-            data_schema=vol.Schema({vol.Required("city"): vol.In(city_options)}),
-            errors=errors,
+            data_schema=vol.Schema({vol.Required(CONF_CITY_ID): _select(_options(cities))}),
         )
 
-    async def async_step_street(self, user_input=None):
+    async def async_step_street(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
         """Step to select the street."""
-        errors = {}
-        streets_list = []
-
         if user_input is not None:
-            _LOGGER.debug("Street input: %s ", user_input)
-            street_id = user_input["street"]
-            self.data["street_id"] = street_id
+            street_id = str(user_input[CONF_STREET_ID])
+            await self.async_set_unique_id(street_id)
+            self._abort_if_unique_id_configured()
+            self._data[CONF_STREET_ID] = street_id
             return await self.async_step_bins()
 
-        city_id = self.data["city_id"]
+        city_id = self._data[CONF_CITY_ID]
         try:
-            async with (
-                aiohttp.ClientSession() as session,
-                session.get(
-                    f"{API_BASE_URL}/orte/{city_id}/strassen?jahr={datetime.now().year}"
-                ) as resp,
-            ):
-                resp.raise_for_status()
-                streets_data = await resp.json()
-                # Convert API data to the required format for SelectSelector
-                streets_list = [
-                    {"value": str(street["id"]), "label": street["name"]}
-                    for street in streets_data
-                ]
-                _LOGGER.debug("Converted street list: %s", streets_list)
-        except Exception as e:
-            _LOGGER.error("Failed to retrieve streets for city %s: %s", city_id, e)
-            errors["base"] = "cannot_connect"
-            return self.async_show_form(step_id="street", errors=errors)
+            streets = await self._api.async_get_streets(city_id)
+        except GWAApiError as err:
+            _LOGGER.error("Failed to retrieve streets for city %s: %s", city_id, err)
+            return self.async_abort(reason="cannot_connect")
 
-        # Use SelectSelector instead of vol.In for correct ID/name mapping
-        data_schema = vol.Schema(
-            {
-                vol.Required("street"): SelectSelector(
-                    {
-                        "options": streets_list,
-                        "multiple": False,
-                    }
-                )
-            }
-        )
-
+        self._street_names = {str(street["id"]): street["name"] for street in streets}
         return self.async_show_form(
             step_id="street",
-            data_schema=data_schema,
-            errors=errors,
+            data_schema=vol.Schema(
+                {vol.Required(CONF_STREET_ID): _select(_options(streets))}
+            ),
         )
 
-    async def async_step_bins(self, user_input=None):
-        """Step to select the garbage bin types."""
-        errors = {}
-        bins_list = []
+    async def async_step_bins(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Step to select the bin types."""
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if bins := user_input.get(CONF_SELECTED_BINS):
+                self._data[CONF_SELECTED_BINS] = [int(bin_id) for bin_id in bins]
+                street = self._street_names.get(
+                    self._data[CONF_STREET_ID], self._data[CONF_STREET_ID]
+                )
+                city = self._city_names.get(str(self._data[CONF_CITY_ID]))
+                return self.async_create_entry(
+                    title=f"{street} ({city})" if city else street,
+                    data=self._data,
+                )
+            errors["base"] = "no_bins"
 
         try:
-            async with aiohttp.ClientSession() as session:
-                async with session.get(f"{API_BASE_URL}/fraktionen") as resp:
-                    resp.raise_for_status()
-                    bins_data = await resp.json()
-                    # Convert bin IDs to strings to match SelectSelector requirements
-                    bins_list = [
-                        {"value": str(bin_type["id"]), "label": bin_type["name"]}
-                        for bin_type in bins_data
-                    ]
-                    _LOGGER.debug("Converted bins list: %s", bins_list)
-        except Exception as e:
-            _LOGGER.error("Failed to retrieve bin types: %s", e)
-            errors["base"] = "cannot_connect"
-            return self.async_show_form(
-                step_id="bins", data_schema=vol.Schema({}), errors=errors
-            )
+            schema = await _bins_schema(self._api)
+        except GWAApiError as err:
+            _LOGGER.error("Failed to retrieve bin types: %s", err)
+            return self.async_abort(reason="cannot_connect")
 
+        return self.async_show_form(step_id="bins", data_schema=schema, errors=errors)
+
+
+class GWAOptionsFlow(OptionsFlow):
+    """Change the selected bin types of an existing entry."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Select the bin types."""
+        errors: dict[str, str] = {}
         if user_input is not None:
-            # Convert the selected bin IDs back to integers for storage if needed
-            # or keep them as strings depending on your integration's requirements
-            selected_bins = user_input.get("selected_bins", [])
-            _LOGGER.debug("Selected bins: %s", selected_bins)
-
-            # Store as list of integers (convert back from strings)
-            self.data["selected_bins"] = [int(bin_id) for bin_id in selected_bins]
-
-            # Or if you want to keep them as strings:
-            # self.data["selected_bins"] = selected_bins
-
-            return self.async_create_entry(
-                title="GWA Calendar",
-                data=self.data,
-            )
-
-        data_schema = vol.Schema(
-            {
-                vol.Required("selected_bins"): SelectSelector(
-                    {
-                        "options": bins_list,
-                        "multiple": True,
-                    }
+            if bins := user_input.get(CONF_SELECTED_BINS):
+                return self.async_create_entry(
+                    data={CONF_SELECTED_BINS: [int(bin_id) for bin_id in bins]}
                 )
-            }
-        )
+            errors["base"] = "no_bins"
+
+        try:
+            schema = await _bins_schema(
+                GWAApiClient(async_get_clientsession(self.hass))
+            )
+        except GWAApiError as err:
+            _LOGGER.error("Failed to retrieve bin types: %s", err)
+            return self.async_abort(reason="cannot_connect")
 
         return self.async_show_form(
-            step_id="bins",
-            data_schema=data_schema,
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                schema,
+                {
+                    CONF_SELECTED_BINS: [
+                        str(bin_id) for bin_id in selected_bins(self.config_entry)
+                    ]
+                },
+            ),
             errors=errors,
         )

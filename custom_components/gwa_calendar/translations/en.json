@@ -1,0 +1,47 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Select city",
+        "data": { "city_id": "City" }
+      },
+      "street": {
+        "title": "Select street",
+        "data": { "street_id": "Street" }
+      },
+      "bins": {
+        "title": "Select bin types",
+        "description": "A calendar is created for each selected bin type.",
+        "data": { "selected_bins": "Bin types" }
+      }
+    },
+    "error": {
+      "no_bins": "Select at least one bin type."
+    },
+    "abort": {
+      "cannot_connect": "Failed to connect to the GWA API. Please try again later.",
+      "already_configured": "This street is already configured."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Bin types",
+        "description": "A calendar is created for each selected bin type.",
+        "data": { "selected_bins": "Bin types" }
+      }
+    },
+    "error": {
+      "no_bins": "Select at least one bin type."
+    },
+    "abort": {
+      "cannot_connect": "Failed to connect to the GWA API. Please try again later."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "next_bin": { "name": "Next bin" },
+      "next_collection": { "name": "Next collection" }
+    }
+  }
+}
