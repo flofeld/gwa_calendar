@@ -1,5 +1,7 @@
 """Constants for the GWA Calendar integration."""
 
+from datetime import time
+
 DOMAIN = "gwa_calendar"
 
 API_BASE_URL = "https://abfallapp.regioit.de/abfall-app-unna/rest"
@@ -7,6 +9,9 @@ API_BASE_URL = "https://abfallapp.regioit.de/abfall-app-unna/rest"
 # Update interval - once per day with randomization
 UPDATE_INTERVAL_HOURS = 24
 UPDATE_INTERVAL_RANDOMIZATION_HOURS = 2  # +/- 2 hours randomization
+
+# Bins are collected by this local time; afterwards the next collection is shown
+COLLECTION_CUTOFF = time(11, 0)
 
 # Configuration keys
 CONF_CITY_ID = "city_id"

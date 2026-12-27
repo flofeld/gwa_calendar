@@ -29,7 +29,7 @@ from .const import (
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORMS: list[Platform] = [Platform.CALENDAR]
+PLATFORMS: list[Platform] = [Platform.CALENDAR, Platform.SENSOR]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -72,6 +72,7 @@ class GWADataUpdateCoordinator(DataUpdateCoordinator):
         # Storage for persistent data
         self.store = Store(hass, STORAGE_VERSION, f"{STORAGE_KEY}_{entry.entry_id}")
         self.stored_data = {}
+        self.street_name: str | None = None
         
         # Randomize update interval (24 hours +/- 2 hours)
         base_interval = UPDATE_INTERVAL_HOURS * 3600  # Convert to seconds
@@ -88,6 +89,7 @@ class GWADataUpdateCoordinator(DataUpdateCoordinator):
     async def _load_stored_data(self) -> None:
         """Load stored data from disk."""
         self.stored_data = await self.store.async_load() or {}
+        self.street_name = self.stored_data.get("street_name")
         _LOGGER.debug("Loaded stored data: %s", self.stored_data)
     
     async def _save_stored_data(self) -> None:
@@ -156,6 +158,7 @@ class GWADataUpdateCoordinator(DataUpdateCoordinator):
         self.stored_data = {
             "calendar_data": calendar_data,
             "data_hash": current_data_hash,
+            "street_name": self.street_name,
             "last_updated": datetime.now().isoformat()
         }
         await self._save_stored_data()
@@ -175,6 +178,7 @@ class GWADataUpdateCoordinator(DataUpdateCoordinator):
                     
                     for street in streets_data:
                         if street["id"] == int(self.street_id):
+                            self.street_name = street["name"]
                             return street["name"]
                             
             return f"Street {self.street_id}"
