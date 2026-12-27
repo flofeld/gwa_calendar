@@ -31,3 +31,12 @@ Tests use [pytest-homeassistant-custom-component](https://github.com/MatthewFlam
 pip install -r requirements_test.txt
 pytest
 ```
+
+## Releasing
+Bump `version` in `custom_components/gwa_calendar/manifest.json`, commit, then push a matching tag:
+
+```bash
+git tag v1.2.3 && git push origin v1.2.3
+```
+
+The release workflow checks that the tag matches the manifest version and creates the GitHub release (which HACS offers as update) with the commits since the previous tag as release notes.
